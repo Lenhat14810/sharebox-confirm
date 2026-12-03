@@ -4,64 +4,79 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src https://eonfzgegfdlppsifiqge.supabase.co; base-uri 'none'">
   <title>Xác minh email ShareBox</title>
 </head>
 <body>
   <main>
     <h1>Xác minh email ShareBox</h1>
-    <p id="status" role="status">
-      Nếu bạn đã xác minh email, hãy mở ShareBox và đăng nhập.
-    </p>
+    <p id="status" role="status">Mở liên kết trong email xác minh của ShareBox.</p>
     <p><a id="open-app" hidden>Mở ShareBox</a></p>
   </main>
-
   <script>
-    const query = new URLSearchParams(location.search);
-    const fragment = new URLSearchParams(location.hash.slice(1));
     const status = document.getElementById('status');
     const openApp = document.getElementById('open-app');
+    const query = new URLSearchParams(location.search);
+    const fragment = new URLSearchParams(location.hash.slice(1));
     const android = /\bAndroid\b/i.test(navigator.userAgent);
+    const packageName = 'com.example.shareboxapp';
+    const endpoint = 'https://eonfzgegfdlppsifiqge.supabase.co/functions/v1/sharebox-email-verification';
 
-    if (location.search || location.hash) {
-      history.replaceState(null, '', location.pathname);
-    }
+    if (location.search || location.hash) history.replaceState(null, '', location.pathname);
 
-    const failed = [query, fragment].some(
-      params => params.has('error') || params.has('error_code')
-    );
-    const codes = query.getAll('code');
-    const validCode = codes.length === 1 && /^[A-Za-z0-9_-]{1,256}$/.test(codes[0]);
-
-    if (failed) {
-      status.textContent =
-        'Liên kết không hợp lệ hoặc đã hết hạn. Nếu bạn đã xác minh email, hãy mở ShareBox và đăng nhập.';
-    } else if (validCode) {
-      status.textContent = android
-        ? 'Mở ShareBox để ứng dụng kiểm tra kết quả và đưa bạn về màn hình đăng nhập.'
-        : 'Hãy mở ShareBox trên điện thoại để đăng nhập.';
-    }
-
-    if (android) {
-      const params = new URLSearchParams();
-      if (failed) {
-        params.set('error_code', 'confirmation_link_rejected');
-      } else if (validCode) {
-        params.set('code', codes[0]);
-      } else {
-        params.set('resume', 'login');
-      }
-
-      const suffix = '?' + params.toString();
-      const destination = 'com.example.sharebox://auth/confirm' + suffix;
+    function linkApp(params, tryOpen) {
+      if (!android) return;
+      const path = '//auth/confirm?' + new URLSearchParams(params);
       openApp.href = /\bChrome\//.test(navigator.userAgent)
-        ? 'intent://auth/confirm' + suffix
-          + '#Intent;scheme=com.example.sharebox;package=com.example.sharebox;end'
-        : destination;
+        ? 'intent:' + path + '#Intent;scheme=' + packageName + ';package=' + packageName + ';end'
+        : packageName + ':' + path;
       openApp.hidden = false;
-
-      if (validCode && !failed) {
-        location.assign(openApp.href);
+      if (tryOpen) {
+        try { location.assign(openApp.href); } catch { /* The visible link is still available. */ }
       }
+    }
+
+    function invalidLink() {
+      status.textContent = 'Liên kết không hợp lệ, đã hết hạn hoặc đã được sử dụng. Nếu email đã xác minh, hãy đăng nhập ShareBox. Bạn có thể yêu cầu thư mới trong ứng dụng.';
+      linkApp({error_code: 'confirmation_link_rejected'}, false);
+    }
+
+    async function confirmEmail(tokenHash) {
+      status.textContent = 'Đang xác minh email…';
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({action: 'confirm', token_hash: tokenHash})
+        });
+        const result = await response.json();
+        if (response.status === 400 && result.error === 'invalid_link') {
+          invalidLink();
+          return;
+        }
+        if (!response.ok || result.verified !== true
+            || !/^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(result.ticket)) {
+          throw new Error('Confirmation unavailable');
+        }
+        status.textContent = 'Xác minh email thành công! Tài khoản ShareBox của bạn đã được tạo. Hãy quay lại ShareBox để đăng nhập.';
+        linkApp({ticket: result.ticket}, true);
+      } catch {
+        status.textContent = 'Chưa kiểm tra được kết quả xác minh. Hãy thử mở lại liên kết từ email hoặc quay lại ShareBox để ứng dụng kiểm tra.';
+        linkApp({resume: 'login'}, false);
+      }
+    }
+
+    const tokenHashes = fragment.getAll('token_hash');
+    const codes = query.getAll('code');
+    if ([query, fragment].some(p => p.has('error') || p.has('error_code'))) {
+      invalidLink();
+    } else if (tokenHashes.length === 1 && /^(?:pkce_)?(?:[a-f0-9]{56}|[a-f0-9]{64})$/i.test(tokenHashes[0])) {
+      confirmEmail(tokenHashes[0]);
+    } else if (tokenHashes.length) {
+      invalidLink();
+    } else if (codes.length === 1 && /^[A-Za-z0-9_-]{1,256}$/.test(codes[0])) {
+      status.textContent = 'Hãy quay lại ShareBox để kiểm tra xác minh và đăng nhập.';
+      linkApp({code: codes[0]}, true);
     }
   </script>
 </body>
