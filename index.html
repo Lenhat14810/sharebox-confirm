@@ -8,22 +8,60 @@
 </head>
 <body>
   <main>
-    <h1>ShareBox-email-confirm</h1>
-    <p id="status" role="status">Email của bạn đã được xác minh, quay trở lại ứng dụng và đăng nhập.</p>
+    <h1>Xác minh email ShareBox</h1>
+    <p id="status" role="status">
+      Nếu bạn đã xác minh email, hãy mở ShareBox và đăng nhập.
+    </p>
+    <p><a id="open-app" hidden>Mở ShareBox</a></p>
   </main>
+
   <script>
-    const fragment = new URLSearchParams(location.hash.slice(1));
     const query = new URLSearchParams(location.search);
-    if (location.hash || location.search) {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const status = document.getElementById('status');
+    const openApp = document.getElementById('open-app');
+    const android = /\bAndroid\b/i.test(navigator.userAgent);
+
+    if (location.search || location.hash) {
       history.replaceState(null, '', location.pathname);
     }
 
-    const status = document.getElementById('status');
-    if ([fragment, query].some(p => p.has('error') || p.has('error_code'))) {
-      status.textContent = 'Liên kết xác minh không hợp lệ hoặc đã hết hạn.';
-    } else if (fragment.get('type') === 'signup' && fragment.has('access_token')) {
+    const failed = [query, fragment].some(
+      params => params.has('error') || params.has('error_code')
+    );
+    const codes = query.getAll('code');
+    const validCode = codes.length === 1 && /^[A-Za-z0-9_-]{1,256}$/.test(codes[0]);
+
+    if (failed) {
       status.textContent =
-        'Xác minh email thành công! Hãy quay lại ShareBox để đăng nhập.';
+        'Liên kết không hợp lệ hoặc đã hết hạn. Nếu bạn đã xác minh email, hãy mở ShareBox và đăng nhập.';
+    } else if (validCode) {
+      status.textContent = android
+        ? 'Mở ShareBox để ứng dụng kiểm tra kết quả và đưa bạn về màn hình đăng nhập.'
+        : 'Hãy mở ShareBox trên điện thoại để đăng nhập.';
+    }
+
+    if (android) {
+      const params = new URLSearchParams();
+      if (failed) {
+        params.set('error_code', 'confirmation_link_rejected');
+      } else if (validCode) {
+        params.set('code', codes[0]);
+      } else {
+        params.set('resume', 'login');
+      }
+
+      const suffix = '?' + params.toString();
+      const destination = 'com.example.sharebox://auth/confirm' + suffix;
+      openApp.href = /\bChrome\//.test(navigator.userAgent)
+        ? 'intent://auth/confirm' + suffix
+          + '#Intent;scheme=com.example.sharebox;package=com.example.sharebox;end'
+        : destination;
+      openApp.hidden = false;
+
+      if (validCode && !failed) {
+        location.assign(openApp.href);
+      }
     }
   </script>
 </body>
